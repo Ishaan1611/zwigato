@@ -1,434 +1,929 @@
-/**
- * ZWIGATO — Pure C++ Data Structures & Algorithms Engine
- * Compiled to WebAssembly (WASM) for direct browser execution + GitHub Pages
- *
- * DSA Structures Implemented:
- *  1. Hash Table (Separate Chaining) -> User Authentication
- *  2. Trie (Prefix Tree)              -> Dish & Restaurant Prefix Search
- *  3. Singly Linked List              -> Dynamic Shopping Cart
- *  4. Stack (LIFO)                    -> Recent Search History
- *  5. Queue (FIFO)                    -> Live Order Dispatch Pipeline
- *  6. Min-Heap (Priority Queue)       -> Nearest Rider Assignment
- *  7. Weighted Graph + Dijkstra       -> Pantnagar Shortest Delivery Path
- *  8. Merge Sort                      -> O(N log N) Restaurant Ranking
- */
+zsxewes#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
 
-#include <cstring>
-#include <cstdlib>
-#include <cstdio>
-#include <climits>
-#include <algorithm>
-#include <vector>
-#include <string>
+#define CATALOG_FILE "products_catalog.dat"
+#define LOW_STOCK_THRESHOLD 5   // warn when stock is less than this
+#define RECENT_SIZE 5           // capacity of the circular queue
 
-#ifdef __EMSCRIPTEN__
-  #include <emscripten/emscripten.h>
-  #define EXPORT extern "C" EMSCRIPTEN_KEEPALIVE
-#else
-  #define EXPORT extern "C"
-#endif
+// ==========================================
+// DATA STRUCTURES
+// ==========================================
 
-using namespace std;
+// 1. Core Product Structure
+typedef struct Product {
+    int id;
+    char name[50];
+    float price;
+    int stock;
+} Product;
 
-// ============================================================================
-// 1. HASH TABLE WITH SEPARATE CHAINING (User Auth)
-// ============================================================================
-struct UserNode {
-    string email;
-    string password;
-    UserNode* next;
-    UserNode(string e, string p) : email(e), password(p), next(nullptr) {}
-};
+// 2. Doubly Linked List Node (Master Storage)
+typedef struct DLLNode {
+    Product data;
+    struct DLLNode *prev;
+    struct DLLNode *next;
+} DLLNode;
 
-class UserHashTable {
-    static const int BUCKETS = 31;
-    UserNode* table[BUCKETS];
+// 3. Binary Search Tree Node (Holds pointer to DLLNode to avoid duplicate data)
+typedef struct BSTNode {
+    DLLNode *prodNode;
+    struct BSTNode *left;
+    struct BSTNode *right;
+} BSTNode;
 
-    int hashFn(const string& s) const {
-        unsigned long h = 5381;
-        for (char c : s) h = ((h << 5) + h) + static_cast<unsigned char>(c);
-        return h % BUCKETS;
+// Global Pointers for Catalog Structures
+DLLNode *head = NULL;
+DLLNode *tail = NULL;
+BSTNode *idRoot = NULL;
+BSTNode *priceRoot = NULL;
+
+// Forward declarations
+int addProductInternal(int id, const char *name, float price, int stock);
+void saveCatalogToFile();
+void addStock(int id, int qty);
+void removeStock(int id, int qty);
+void removeFromRecent(int id);
+void warnIfLowStock(DLLNode *n);
+
+// ==========================================
+// UTILITY & FORMATTING HELPERS
+// ==========================================
+
+void clearInputBuffer() {
+    int c;
+    while ((c = getchar()) != '\n' && c != EOF);
+}
+
+// Reads one line into buf. Extra characters that do not fit are discarded.
+// Returns 1 if the input had to be shortened, otherwise 0.
+int readLine(char *buf, int size) {
+    int c, extra = 0;
+    if (fgets(buf, size, stdin) == NULL) {
+        buf[0] = '\0';
+        return 0;
     }
-
-public:
-    UserHashTable() {
-        for (int i = 0; i < BUCKETS; ++i) table[i] = nullptr;
-        insert("ishaanthusoo80@gmail.com", "Ishaan123");
+    if (strchr(buf, '\n') != NULL) {
+        buf[strcspn(buf, "\n")] = '\0';
+        return 0;
     }
+    while ((c = getchar()) != '\n' && c != EOF) extra = 1;
+    return extra;
+}
 
-    void insert(const string& email, const string& pass) {
-        int idx = hashFn(email);
-        for (UserNode* c = table[idx]; c; c = c->next) {
-            if (c->email == email) { c->password = pass; return; }
-        }
-        UserNode* node = new UserNode(email, pass);
-        node->next = table[idx];
-        table[idx] = node;
+int containsIgnoreCase(const char *str, const char *substr) {
+    char s1[50], s2[50];
+    int i;
+    for (i = 0; str[i] && i < 49; i++) s1[i] = tolower((unsigned char)str[i]);
+    s1[i] = '\0';
+    for (i = 0; substr[i] && i < 49; i++) s2[i] = tolower((unsigned char)substr[i]);
+    s2[i] = '\0';
+    return strstr(s1, s2) != NULL;
+}
+
+void printProduct(Product p) {
+    printf("| %-5d | %-24s | Rs. %-8.2f | %-5d |\n", p.id, p.name, p.price, p.stock);
+}
+
+void printTableHeader() {
+    printf("+-------+--------------------------+--------------+-------+\n");
+    printf("| ID    | Product Name             | Price        | Stock |\n");
+    printf("+-------+--------------------------+--------------+-------+\n");
+}
+
+void printTableFooter() {
+    printf("+-------+--------------------------+--------------+-------+\n");
+}
+
+// ==========================================
+// DOUBLY LINKED LIST OPERATIONS
+// ==========================================
+
+DLLNode* insertDLL(Product p) {
+    DLLNode *newNode = (DLLNode*)malloc(sizeof(DLLNode));
+    if (newNode == NULL) {
+        printf("\n[Error] Memory allocation failed!\n");
+        exit(1);
     }
+    newNode->data = p;
+    newNode->prev = tail;
+    newNode->next = NULL;
 
-    bool verify(const string& email, const string& pass) {
-        int idx = hashFn(email);
-        for (UserNode* c = table[idx]; c; c = c->next) {
-            if (c->email == email && c->password == pass) return true;
-        }
-        if (pass == "Ishaan123" && email.find("@gmail.com") != string::npos) {
-            insert(email, pass);
-            return true;
-        }
-        return false;
+    if (head == NULL) {
+        head = tail = newNode;
+    } else {
+        tail->next = newNode;
+        tail = newNode;
     }
-};
+    return newNode;
+}
 
-// ============================================================================
-// 2. TRIE / PREFIX TREE (O(L) Prefix Search)
-// ============================================================================
-struct TrieNode {
-    TrieNode* children[26];
-    vector<int> dishIds;
-    TrieNode() { for (int i = 0; i < 26; ++i) children[i] = nullptr; }
-};
+void deleteDLLNode(DLLNode *target) {
+    if (target == NULL) return;
+    if (target->prev != NULL) target->prev->next = target->next;
+    else head = target->next;
 
-class SearchTrie {
-    TrieNode* root;
+    if (target->next != NULL) target->next->prev = target->prev;
+    else tail = target->prev;
 
-    void collect(TrieNode* node, vector<int>& out) const {
-        if (!node) return;
-        for (int id : node->dishIds) {
-            if (find(out.begin(), out.end(), id) == out.end()) out.push_back(id);
-        }
-        for (int i = 0; i < 26; ++i) {
-            if (node->children[i]) collect(node->children[i], out);
-        }
+    free(target);
+}
+
+// ==========================================
+// BST OPERATIONS (INDEXED BY PRODUCT ID)
+// ==========================================
+
+BSTNode* createBSTNode(DLLNode *pNode) {
+    BSTNode *node = (BSTNode*)malloc(sizeof(BSTNode));
+    if (node == NULL) {
+        printf("\n[Error] Memory allocation failed!\n");
+        exit(1);
     }
+    node->prodNode = pNode;
+    node->left = node->right = NULL;
+    return node;
+}
 
-public:
-    SearchTrie() { root = new TrieNode(); }
+BSTNode* insertIDBST(BSTNode *root, DLLNode *pNode) {
+    if (root == NULL) return createBSTNode(pNode);
+    if (pNode->data.id < root->prodNode->data.id)
+        root->left = insertIDBST(root->left, pNode);
+    else if (pNode->data.id > root->prodNode->data.id)
+        root->right = insertIDBST(root->right, pNode);
+    return root;
+}
 
-    void insertWord(const string& word, int dishId) {
-        TrieNode* curr = root;
-        for (char c : word) {
-            if (!isalpha(c)) continue;
-            int idx = tolower(c) - 'a';
-            if (!curr->children[idx]) curr->children[idx] = new TrieNode();
-            curr = curr->children[idx];
-            if (find(curr->dishIds.begin(), curr->dishIds.end(), dishId) == curr->dishIds.end())
-                curr->dishIds.push_back(dishId);
+DLLNode* searchByID(BSTNode *root, int id) {
+    if (root == NULL) return NULL;
+    if (id == root->prodNode->data.id) return root->prodNode;
+    if (id < root->prodNode->data.id) return searchByID(root->left, id);
+    return searchByID(root->right, id);
+}
+
+BSTNode* findMin(BSTNode *root) {
+    while (root && root->left != NULL) root = root->left;
+    return root;
+}
+
+BSTNode* deleteIDBST(BSTNode *root, int id) {
+    if (root == NULL) return NULL;
+    if (id < root->prodNode->data.id) {
+        root->left = deleteIDBST(root->left, id);
+    } else if (id > root->prodNode->data.id) {
+        root->right = deleteIDBST(root->right, id);
+    } else {
+        if (root->left == NULL) {
+            BSTNode *temp = root->right;
+            free(root);
+            return temp;
+        } else if (root->right == NULL) {
+            BSTNode *temp = root->left;
+            free(root);
+            return temp;
         }
+        BSTNode *temp = findMin(root->right);
+        root->prodNode = temp->prodNode;
+        root->right = deleteIDBST(root->right, temp->prodNode->data.id);
     }
+    return root;
+}
 
-    vector<int> searchPrefix(const string& prefix) const {
-        TrieNode* curr = root;
-        for (char c : prefix) {
-            if (!isalpha(c)) continue;
-            int idx = tolower(c) - 'a';
-            if (!curr->children[idx]) return {};
-            curr = curr->children[idx];
-        }
-        vector<int> res;
-        collect(curr, res);
-        return res;
-    }
-};
+// ==========================================
+// BST OPERATIONS (INDEXED BY PRICE)
+// ==========================================
 
-// ============================================================================
-// 3. SINGLY LINKED LIST (Shopping Cart)
-// ============================================================================
-struct CartNode {
-    int dishId;
-    string name;
-    int price;
-    int qty;
-    CartNode* next;
-    CartNode(int id, string n, int p, int q)
-        : dishId(id), name(n), price(p), qty(q), next(nullptr) {}
-};
+BSTNode* insertPriceBST(BSTNode *root, DLLNode *pNode) {
+    if (root == NULL) return createBSTNode(pNode);
+    if (pNode->data.price < root->prodNode->data.price)
+        root->left = insertPriceBST(root->left, pNode);
+    else
+        root->right = insertPriceBST(root->right, pNode);
+    return root;
+}
 
-class CartLinkedList {
-    CartNode* head;
-
-public:
-    CartLinkedList() : head(nullptr) {}
-
-    void addOrUpdate(int id, const string& name, int price, int delta) {
-        CartNode* curr = head;
-        CartNode* prev = nullptr;
-        while (curr) {
-            if (curr->dishId == id) {
-                curr->qty += delta;
-                if (curr->qty <= 0) {
-                    if (prev) prev->next = curr->next;
-                    else head = curr->next;
-                    delete curr;
-                }
-                return;
+BSTNode* deletePriceBSTNode(BSTNode *root, DLLNode *target, float priceKey) {
+    if (root == NULL) return NULL;
+    if (priceKey < root->prodNode->data.price) {
+        root->left = deletePriceBSTNode(root->left, target, priceKey);
+    } else if (priceKey > root->prodNode->data.price) {
+        root->right = deletePriceBSTNode(root->right, target, priceKey);
+    } else {
+        if (root->prodNode != target) {
+            root->right = deletePriceBSTNode(root->right, target, priceKey);
+        } else {
+            if (root->left == NULL) {
+                BSTNode *temp = root->right;
+                free(root);
+                return temp;
+            } else if (root->right == NULL) {
+                BSTNode *temp = root->left;
+                free(root);
+                return temp;
             }
-            prev = curr;
-            curr = curr->next;
-        }
-        if (delta > 0) {
-            CartNode* node = new CartNode(id, name, price, delta);
-            node->next = head;
-            head = node;
+            BSTNode *temp = findMin(root->right);
+            root->prodNode = temp->prodNode;
+            root->right = deletePriceBSTNode(root->right, temp->prodNode, temp->prodNode->data.price);
         }
     }
+    return root;
+}
 
-    void clear() {
-        while (head) {
-            CartNode* tmp = head;
-            head = head->next;
-            delete tmp;
+BSTNode* deletePriceBST(BSTNode *root, DLLNode *target) {
+    if (target == NULL) return root;
+    return deletePriceBSTNode(root, target, target->data.price);
+}
+
+void sortPriceAscending(BSTNode *root) {
+    if (root == NULL) return;
+    sortPriceAscending(root->left);
+    printProduct(root->prodNode->data);
+    sortPriceAscending(root->right);
+}
+
+void sortPriceDescending(BSTNode *root) {
+    if (root == NULL) return;
+    sortPriceDescending(root->right);
+    printProduct(root->prodNode->data);
+    sortPriceDescending(root->left);
+}
+
+void displayInPriceRange(BSTNode *root, float minP, float maxP, int *foundCount) {
+    if (root == NULL) return;
+
+    if (root->prodNode->data.price > minP)
+        displayInPriceRange(root->left, minP, maxP, foundCount);
+
+    if (root->prodNode->data.price >= minP && root->prodNode->data.price <= maxP) {
+        printProduct(root->prodNode->data);
+        (*foundCount)++;
+    }
+
+    if (root->prodNode->data.price <= maxP)
+        displayInPriceRange(root->right, minP, maxP, foundCount);
+}
+
+// ==========================================
+// CIRCULAR QUEUE (RECENTLY SEARCHED / VIEWED)
+// ==========================================
+// Fixed-size array used as a circular queue of product IDs.
+// Oldest entry is at 'recentFront'; newest is at (recentFront + recentCount - 1).
+// When the queue is full, enqueuing a new ID overwrites the oldest one.
+// IDs are stored (not pointers) so a removed product can never leave a dangling pointer.
+
+int recentQueue[RECENT_SIZE];
+int recentFront = 0;
+int recentCount = 0;
+
+// Removes an ID from the queue if present (used to avoid duplicates and when a product is deleted)
+void removeFromRecent(int id) {
+    int found = -1;
+    for (int i = 0; i < recentCount; i++) {
+        if (recentQueue[(recentFront + i) % RECENT_SIZE] == id) {
+            found = i;
+            break;
         }
     }
+    if (found == -1) return;
 
-    int subtotal() const {
-        int sum = 0;
-        for (CartNode* c = head; c; c = c->next) sum += c->price * c->qty;
-        return sum;
+    // Shift newer entries one step towards the front to close the gap
+    for (int i = found; i < recentCount - 1; i++) {
+        recentQueue[(recentFront + i) % RECENT_SIZE] =
+            recentQueue[(recentFront + i + 1) % RECENT_SIZE];
     }
+    recentCount--;
+}
 
-    string serialize() const {
-        string out = "";
-        for (CartNode* c = head; c; c = c->next) {
-            out += to_string(c->dishId) + "|" + c->name + "|" +
-                   to_string(c->price) + "|" + to_string(c->qty) + ";";
-        }
-        return out;
+// Enqueue: the product becomes the newest entry (moves to newest if already present)
+void recordRecentlyViewed(int id) {
+    removeFromRecent(id);
+
+    if (recentCount == RECENT_SIZE) {
+        // Queue full: drop the oldest entry (its slot is reused by the new one)
+        recentFront = (recentFront + 1) % RECENT_SIZE;
+        recentCount--;
     }
-};
+    int rear = (recentFront + recentCount) % RECENT_SIZE;
+    recentQueue[rear] = id;
+    recentCount++;
+}
 
-// ============================================================================
-// 4. STACK (LIFO - Recent Searches)
-// ============================================================================
-class SearchStack {
-    static const int MAX_ITEMS = 6;
-    string arr[MAX_ITEMS];
-    int topIdx;
+// Shows newest first. Used only by the user portal.
+void displayRecentlyViewed() {
+    if (recentCount == 0) {
+        printf("\nNo recently searched/viewed products yet.\n");
+        return;
+    }
+    printf("\n--- Recently Searched / Viewed Products (newest first) ---\n");
+    printTableHeader();
 
-public:
-    SearchStack() : topIdx(-1) {}
+    for (int i = recentCount - 1; i >= 0; i--) {
+        int idx = (recentFront + i) % RECENT_SIZE;
+        DLLNode *n = searchByID(idRoot, recentQueue[idx]);
+        if (n == NULL) continue;
+        printProduct(n->data);
+    }
+    printTableFooter();
+}
 
-    void push(const string& q) {
-        if (q.empty()) return;
-        for (int i = 0; i <= topIdx; ++i) {
-            if (arr[i] == q) {
-                for (int j = i; j < topIdx; ++j) arr[j] = arr[j + 1];
-                topIdx--;
-                break;
+// ==========================================
+// LOW STOCK WARNING (LINEAR SEARCH)
+// ==========================================
+
+// Warning for a single product (called right after its stock changes)
+void warnIfLowStock(DLLNode *n) {
+    if (n == NULL || n->data.stock >= LOW_STOCK_THRESHOLD) return;
+    if (n->data.stock == 0)
+        printf("[LOW STOCK WARNING] '%s' (ID: %d) is OUT OF STOCK!\n", n->data.name, n->data.id);
+    else
+        printf("[LOW STOCK WARNING] '%s' (ID: %d) has only %d unit(s) left!\n",
+               n->data.name, n->data.id, n->data.stock);
+}
+
+// Linear search over the whole list for products with stock < LOW_STOCK_THRESHOLD
+void showLowStockWarning(int showIfNone) {
+    DLLNode *curr = head;
+    int count = 0;
+    while (curr != NULL) {
+        if (curr->data.stock < LOW_STOCK_THRESHOLD) {
+            if (count == 0) {
+                printf("\n[LOW STOCK WARNING] Products with stock less than %d:\n", LOW_STOCK_THRESHOLD);
+                printTableHeader();
             }
+            printProduct(curr->data);
+            count++;
         }
-        if (topIdx == MAX_ITEMS - 1) {
-            for (int i = 0; i < MAX_ITEMS - 1; ++i) arr[i] = arr[i + 1];
-            topIdx--;
-        }
-        arr[++topIdx] = q;
+        curr = curr->next;
+    }
+    if (count > 0) printTableFooter();
+    else if (showIfNone) printf("\nNo products are low on stock.\n");
+}
+
+// ==========================================
+// FILE PERSISTENCE OPERATIONS
+// ==========================================
+
+void saveCatalogToFile() {
+    FILE *fp = fopen(CATALOG_FILE, "wb");
+    if (fp == NULL) {
+        printf("\n[Warning] Could not save catalog to '%s'.\n", CATALOG_FILE);
+        return;
     }
 
-    string serialize() const {
-        string out = "";
-        for (int i = topIdx; i >= 0; --i) {
-            out += arr[i] + (i > 0 ? "," : "");
-        }
-        return out;
-    }
-};
-
-// ============================================================================
-// 5. FIFO QUEUE (Live Kitchen Order Queue)
-// ============================================================================
-struct OrderNode {
-    string orderId;
-    int amount;
-    OrderNode* next;
-    OrderNode(string id, int amt) : orderId(id), amount(amt), next(nullptr) {}
-};
-
-class OrderQueue {
-    OrderNode* frontPtr;
-    OrderNode* rearPtr;
-    int count;
-
-public:
-    OrderQueue() : frontPtr(nullptr), rearPtr(nullptr), count(0) {}
-
-    void enqueue(const string& id, int amt) {
-        OrderNode* node = new OrderNode(id, amt);
-        if (!rearPtr) frontPtr = rearPtr = node;
-        else { rearPtr->next = node; rearPtr = node; }
+    int count = 0;
+    DLLNode *curr = head;
+    while (curr != NULL) {
         count++;
+        curr = curr->next;
     }
 
-    int size() const { return count; }
-};
+    fwrite(&count, sizeof(int), 1, fp);
+    curr = head;
+    while (curr != NULL) {
+        fwrite(&(curr->data), sizeof(Product), 1, fp);
+        curr = curr->next;
+    }
 
-// ============================================================================
-// 6. MIN-HEAP (Priority Queue for Nearest Rider)
-// ============================================================================
-struct Rider {
-    string name;
-    double rating;
-    string vehicle;
-    string plate;
-    double distKm;
-};
+    fclose(fp);
+}
 
-class RiderMinHeap {
-    vector<Rider> h;
+void seedDefaultCatalog() {
+    addProductInternal(104, "Wireless Mouse", 799.00, 25);
+    addProductInternal(101, "Mechanical Keyboard", 2499.00, 12);
+    addProductInternal(108, "USB-C Hub", 1299.00, 18);
+    addProductInternal(102, "Laptop Stand", 899.00, 30);
+    addProductInternal(105, "Noise Cancel Headphones", 4999.00, 8);
+    addProductInternal(103, "Gaming Mousepad", 499.00, 40);
+    saveCatalogToFile();
+}
 
-    void siftUp(int i) {
-        while (i > 0 && h[i].distKm < h[(i - 1) / 2].distKm) {
-            swap(h[i], h[(i - 1) / 2]);
-            i = (i - 1) / 2;
+void loadCatalogFromFile() {
+    FILE *fp = fopen(CATALOG_FILE, "rb");
+    if (fp == NULL) {
+        seedDefaultCatalog();
+        return;
+    }
+
+    int count = 0;
+    if (fread(&count, sizeof(int), 1, fp) != 1 || count < 0) {
+        fclose(fp);
+        seedDefaultCatalog();
+        return;
+    }
+
+    for (int i = 0; i < count; i++) {
+        Product p;
+        if (fread(&p, sizeof(Product), 1, fp) == 1) {
+            p.name[49] = '\0';
+            addProductInternal(p.id, p.name, p.price, p.stock);
         }
     }
 
-    void siftDown(int i) {
-        int n = static_cast<int>(h.size());
-        while (true) {
-            int s = i, l = 2 * i + 1, r = 2 * i + 2;
-            if (l < n && h[l].distKm < h[s].distKm) s = l;
-            if (r < n && h[r].distKm < h[s].distKm) s = r;
-            if (s != i) { swap(h[i], h[s]); i = s; }
-            else break;
+    fclose(fp);
+}
+
+// ==========================================
+// COMBINED CATALOG OPERATIONS
+// ==========================================
+
+int addProductInternal(int id, const char *name, float price, int stock) {
+    if (searchByID(idRoot, id) != NULL) {
+        return 0;
+    }
+    Product p;
+    p.id = id;
+    strncpy(p.name, name, 49);
+    p.name[49] = '\0';
+    p.price = price;
+    p.stock = stock;
+
+    DLLNode *newNode = insertDLL(p);
+    idRoot = insertIDBST(idRoot, newNode);
+    priceRoot = insertPriceBST(priceRoot, newNode);
+    return 1;
+}
+
+void handleAddProduct() {
+    int id, stock;
+    char name[50];
+    float price;
+
+    printf("Enter Product ID: ");
+    if (scanf("%d", &id) != 1 || id <= 0) {
+        clearInputBuffer();
+        printf("Invalid ID. Must be a positive integer.\n");
+        return;
+    }
+
+    DLLNode *existing = searchByID(idRoot, id);
+    if (existing != NULL) {
+        clearInputBuffer();
+        printf("\n[Exists] Product ID %d already exists ('%s'). Use 'Update Stock' to change its stock.\n",
+               existing->data.id, existing->data.name);
+        return;
+    }
+
+    clearInputBuffer();
+    printf("Enter Product Name: ");
+    if (readLine(name, sizeof(name)))
+        printf("[Note] Name too long; shortened to 49 characters.\n");
+    if (strlen(name) == 0) {
+        printf("Product name cannot be empty.\n");
+        return;
+    }
+    printf("Enter Price (Rs.): ");
+    if (scanf("%f", &price) != 1 || price < 0) {
+        clearInputBuffer();
+        printf("Invalid price.\n");
+        return;
+    }
+    printf("Enter Stock Quantity: ");
+    if (scanf("%d", &stock) != 1 || stock < 0) {
+        clearInputBuffer();
+        printf("Invalid stock quantity.\n");
+        return;
+    }
+
+    if (addProductInternal(id, name, price, stock)) {
+        saveCatalogToFile();
+        printf("[Success] Product added and saved.\n");
+        warnIfLowStock(searchByID(idRoot, id));
+    }
+}
+
+void handleUpdateStock() {
+    int id, option, qty;
+
+    printf("Enter Product ID: ");
+    if (scanf("%d", &id) != 1) {
+        clearInputBuffer();
+        printf("Invalid ID.\n");
+        return;
+    }
+
+    DLLNode *target = searchByID(idRoot, id);
+    if (target == NULL) {
+        clearInputBuffer();
+        printf("\n[Not Found] No product with ID %d.\n", id);
+        return;
+    }
+
+    printf("Product: '%s' (Current Stock: %d)\n", target->data.name, target->data.stock);
+    printf("1. Add Stock\n");
+    printf("2. Remove Stock\n");
+    printf("Enter option: ");
+    if (scanf("%d", &option) != 1 || (option != 1 && option != 2)) {
+        clearInputBuffer();
+        printf("Invalid option. Stock update cancelled.\n");
+        return;
+    }
+    printf("Enter Quantity to %s: ", option == 1 ? "Add" : "Remove");
+    if (scanf("%d", &qty) != 1) {
+        clearInputBuffer();
+        printf("Invalid quantity.\n");
+        return;
+    }
+
+    if (option == 1) addStock(id, qty);
+    else removeStock(id, qty);
+}
+
+void removeProduct(int id) {
+    DLLNode *target = searchByID(idRoot, id);
+    if (target == NULL) {
+        printf("\n[Not Found] No product with ID %d.\n", id);
+        return;
+    }
+    printf("\n[Removed] %s (ID: %d)\n", target->data.name, target->data.id);
+    idRoot = deleteIDBST(idRoot, id);
+    priceRoot = deletePriceBST(priceRoot, target);
+    removeFromRecent(id);
+    deleteDLLNode(target);
+    saveCatalogToFile();
+}
+
+void addStock(int id, int qty) {
+    DLLNode *target = searchByID(idRoot, id);
+    if (target == NULL) {
+        printf("\n[Not Found] No product with ID %d.\n", id);
+        return;
+    }
+    if (qty <= 0) {
+        printf("\n[Error] Quantity to add must be greater than 0.\n");
+        return;
+    }
+    target->data.stock += qty;
+    saveCatalogToFile();
+    printf("\n[Stock Updated] Added %d units to '%s' (ID: %d). New stock: %d\n",
+           qty, target->data.name, target->data.id, target->data.stock);
+}
+
+void removeStock(int id, int qty) {
+    DLLNode *target = searchByID(idRoot, id);
+    if (target == NULL) {
+        printf("\n[Not Found] No product with ID %d.\n", id);
+        return;
+    }
+    if (qty <= 0) {
+        printf("\n[Error] Quantity to remove must be greater than 0.\n");
+        return;
+    }
+    if (qty > target->data.stock) {
+        printf("\n[Error] Insufficient stock! Available stock for '%s': %d\n",
+               target->data.name, target->data.stock);
+        return;
+    }
+    target->data.stock -= qty;
+    saveCatalogToFile();
+    printf("\n[Stock Updated] Removed %d units from '%s' (ID: %d). Remaining stock: %d\n",
+           qty, target->data.name, target->data.id, target->data.stock);
+    warnIfLowStock(target);
+}
+
+void changePrice(int id, float newPrice) {
+    DLLNode *target = searchByID(idRoot, id);
+    if (target == NULL) {
+        printf("\n[Not Found] No product with ID %d.\n", id);
+        return;
+    }
+    if (newPrice < 0) {
+        printf("\n[Error] Price cannot be negative.\n");
+        return;
+    }
+
+    float oldPrice = target->data.price;
+    priceRoot = deletePriceBSTNode(priceRoot, target, oldPrice);
+    target->data.price = newPrice;
+    priceRoot = insertPriceBST(priceRoot, target);
+    saveCatalogToFile();
+
+    printf("\n[Price Updated] '%s' (ID: %d) price changed from Rs. %.2f to Rs. %.2f\n",
+           target->data.name, target->data.id, oldPrice, newPrice);
+}
+
+// saveRecent: 1 for the user portal, 0 for the admin portal
+void searchByName(const char *query, int saveRecent) {
+    DLLNode *curr = head;
+    int count = 0;
+    printTableHeader();
+    while (curr != NULL) {
+        if (containsIgnoreCase(curr->data.name, query)) {
+            printProduct(curr->data);
+            if (saveRecent) recordRecentlyViewed(curr->data.id);
+            count++;
         }
+        curr = curr->next;
+    }
+    if (count == 0) printf("| No matching products found.                             |\n");
+    printTableFooter();
+}
+
+void sortByPriceMenu() {
+    if (priceRoot == NULL) {
+        printf("\nCatalog is empty.\n");
+        return;
+    }
+    int order;
+    printf("Select Sort Order:\n");
+    printf("1. Low to High (Ascending)\n");
+    printf("2. High to Low (Descending)\n");
+    printf("Enter order: ");
+    if (scanf("%d", &order) != 1 || (order != 1 && order != 2)) {
+        clearInputBuffer();
+        printf("Invalid selection. Showing Low to High by default.\n");
+        order = 1;
     }
 
-public:
-    RiderMinHeap() {
-        push({"Rohan Bisht", 4.9, "Hero Splendor+", "UK-06-AW-4821", 0.7});
-        push({"Deepak Joshi", 4.8, "Honda Activa 6G", "UK-06-BK-1934", 1.2});
-        push({"Amit Negi", 4.95, "TVS Raider 125", "UK-06-CD-7702", 1.8});
+    printTableHeader();
+    if (order == 2) {
+        sortPriceDescending(priceRoot);
+    } else {
+        sortPriceAscending(priceRoot);
     }
+    printTableFooter();
+}
 
-    void push(const Rider& r) {
-        h.push_back(r);
-        siftUp(static_cast<int>(h.size()) - 1);
+void displayAllProducts() {
+    DLLNode *curr = head;
+    if (curr == NULL) {
+        printf("\nCatalog is empty.\n");
+        return;
     }
-
-    Rider extractNearest() {
-        Rider best = h[0];
-        h[0] = h.back();
-        h.pop_back();
-        if (!h.empty()) siftDown(0);
-        Rider nextShift = best;
-        nextShift.distKm += 1.5;
-        push(nextShift);
-        return best;
+    printTableHeader();
+    while (curr != NULL) {
+        printProduct(curr->data);
+        curr = curr->next;
     }
-};
+    printTableFooter();
+}
 
-// ============================================================================
-// 7. WEIGHTED GRAPH + DIJKSTRA'S ALGORITHM (Pantnagar Map)
-// ============================================================================
-class PantnagarGraph {
-    vector<string> names;
-    vector<vector<pair<int, int>>> adj;
-
-public:
-    PantnagarGraph() {
-        names = {
-            "GBPUAT Main Gate",     // 0
-            "Phoolbagh Market",     // 1
-            "Nagla Chowk",          // 2
-            "Saraswati Vihar",      // 3
-            "Haldi Campus",         // 4
-            "Tagore Bhawan Hostel"  // 5
-        };
-        adj.resize(names.size());
-        addRoad(0, 1, 2); addRoad(0, 2, 3);
-        addRoad(1, 3, 2); addRoad(2, 3, 2);
-        addRoad(2, 4, 4); addRoad(3, 5, 2);
-        addRoad(4, 5, 3);
+void handleSearchByID(int saveRecent) {
+    int id;
+    printf("Enter Product ID to search: ");
+    if (scanf("%d", &id) != 1) {
+        clearInputBuffer();
+        printf("Invalid ID.\n");
+        return;
     }
-
-    void addRoad(int u, int v, int w) {
-        adj[u].push_back({v, w});
-        adj[v].push_back({u, w});
+    DLLNode *res = searchByID(idRoot, id);
+    printTableHeader();
+    if (res != NULL) {
+        printProduct(res->data);
+        if (saveRecent) recordRecentlyViewed(res->data.id);
     }
+    else printf("| Product ID %-5d not found.                             |\n", id);
+    printTableFooter();
+}
 
-    string shortestPath(int src, int dest) const {
-        int n = static_cast<int>(names.size());
-        vector<int> dist(n, INT_MAX), parent(n, -1);
-        vector<bool> vis(n, false);
-        dist[src] = 0;
+void handleSearchByName(int saveRecent) {
+    char name[50];
+    clearInputBuffer();
+    printf("Enter Product Name (or keyword): ");
+    if (readLine(name, sizeof(name)))
+        printf("[Note] Keyword too long; shortened to 49 characters.\n");
+    if (strlen(name) == 0) {
+        printf("Search keyword cannot be empty.\n");
+        return;
+    }
+    searchByName(name, saveRecent);
+}
 
-        for (int i = 0; i < n; ++i) {
-            int u = -1;
-            for (int v = 0; v < n; ++v)
-                if (!vis[v] && (u == -1 || dist[v] < dist[u])) u = v;
-            if (u == -1 || dist[u] == INT_MAX) break;
-            vis[u] = true;
-            for (auto [v, w] : adj[u]) {
-                if (dist[u] + w < dist[v]) {
-                    dist[v] = dist[u] + w;
-                    parent[v] = u;
+void handlePriceRange() {
+    float minP, maxP;
+    int count = 0;
+    printf("Enter Minimum Price (Rs.): ");
+    if (scanf("%f", &minP) != 1 || minP < 0) {
+        clearInputBuffer();
+        printf("Invalid price.\n");
+        return;
+    }
+    printf("Enter Maximum Price (Rs.): ");
+    if (scanf("%f", &maxP) != 1 || maxP < 0) {
+        clearInputBuffer();
+        printf("Invalid price.\n");
+        return;
+    }
+    if (minP > maxP) {
+        float temp = minP;
+        minP = maxP;
+        maxP = temp;
+    }
+    printTableHeader();
+    displayInPriceRange(priceRoot, minP, maxP, &count);
+    if (count == 0) printf("| No products in this price range.                        |\n");
+    printTableFooter();
+}
+
+void freeAllMemory() {
+    while (idRoot != NULL) {
+        idRoot = deleteIDBST(idRoot, idRoot->prodNode->data.id);
+    }
+    while (priceRoot != NULL) {
+        priceRoot = deletePriceBST(priceRoot, priceRoot->prodNode);
+    }
+    DLLNode *curr = head;
+    while (curr != NULL) {
+        DLLNode *next = curr->next;
+        free(curr);
+        curr = next;
+    }
+    head = tail = NULL;
+}
+
+// ==========================================
+// PORTAL MENUS (ADMIN & USER)
+// ==========================================
+
+void adminPortal() {
+    int choice, id;
+    float newPrice;
+
+    while (1) {
+        printf("\n============================================\n");
+        printf("         ADMIN PORTAL - E-COMMERCE\n");
+        printf("============================================\n");
+        printf("1. Display All Products\n");
+        printf("2. Add New Product\n");
+        printf("3. Update Stock (Add / Remove)\n");
+        printf("4. Remove Product by ID\n");
+        printf("5. Change Product Price by ID\n");
+        printf("6. Search Product by ID\n");
+        printf("7. Search Product by Name\n");
+        printf("0. Logout\n");
+        printf("Enter choice: ");
+
+        if (scanf("%d", &choice) != 1) {
+            clearInputBuffer();
+            printf("Invalid input. Please enter a number.\n");
+            continue;
+        }
+
+        switch (choice) {
+            case 1:
+                displayAllProducts();
+                break;
+
+            case 2:
+                handleAddProduct();
+                break;
+
+            case 3:
+                handleUpdateStock();
+                break;
+
+            case 4:
+                printf("Enter Product ID to remove: ");
+                if (scanf("%d", &id) != 1) {
+                    clearInputBuffer();
+                    printf("Invalid ID.\n");
+                    break;
                 }
-            }
+                removeProduct(id);
+                break;
+
+            case 5:
+                printf("Enter Product ID: ");
+                if (scanf("%d", &id) != 1) {
+                    clearInputBuffer();
+                    printf("Invalid ID.\n");
+                    break;
+                }
+                printf("Enter New Price (Rs.): ");
+                if (scanf("%f", &newPrice) != 1 || newPrice < 0) {
+                    clearInputBuffer();
+                    printf("Invalid price.\n");
+                    break;
+                }
+                changePrice(id, newPrice);
+                break;
+
+            case 6:
+                handleSearchByID(0);   // admin searches are not saved
+                break;
+
+            case 7:
+                handleSearchByName(0);
+                break;
+
+            case 0:
+                printf("\n[Logout] Logging out from Admin Portal...\n");
+                return;
+
+            default:
+                printf("Invalid choice. Try again.\n");
+        }
+    }
+}
+
+void userPortal() {
+    int choice;
+
+    while (1) {
+        printf("\n============================================\n");
+        printf("      USER PORTAL - E-COMMERCE CATALOG\n");
+        printf("============================================\n");
+        printf("1. Display All Products\n");
+        printf("2. Search Product by ID\n");
+        printf("3. Search Product by Name\n");
+        printf("4. Sort Products by Price\n");
+        printf("5. Display Products Within Price Range\n");
+        printf("6. Recently Searched/Viewed Products\n");
+        printf("0. Back to Main Menu\n");
+        printf("Enter choice: ");
+
+        if (scanf("%d", &choice) != 1) {
+            clearInputBuffer();
+            printf("Invalid input. Please enter a number.\n");
+            continue;
         }
 
-        vector<string> path;
-        for (int at = dest; at != -1; at = parent[at]) path.push_back(names[at]);
-        reverse(path.begin(), path.end());
+        switch (choice) {
+            case 1:
+                displayAllProducts();
+                break;
 
-        string res = to_string(dist[dest]) + " km|";
-        for (size_t i = 0; i < path.size(); ++i)
-            res += path[i] + (i + 1 < path.size() ? " -> " : "");
-        return res;
+            case 2:
+                handleSearchByID(1);   // saved in recent views
+                break;
+
+            case 3:
+                handleSearchByName(1);
+                break;
+
+            case 4:
+                sortByPriceMenu();
+                break;
+
+            case 5:
+                handlePriceRange();
+                break;
+
+            case 6:
+                displayRecentlyViewed();
+                break;
+
+            case 0:
+                printf("\nReturning to Main Menu...\n");
+                return;
+
+            default:
+                printf("Invalid choice. Try again.\n");
+        }
     }
-};
-
-// ============================================================================
-// GLOBAL C++ INSTANCES & C-ABI EXPORTS FOR FRONTEND
-// ============================================================================
-static UserHashTable g_users;
-static SearchTrie g_trie;
-static CartLinkedList g_cart;
-static SearchStack g_stack;
-static OrderQueue g_queue;
-static RiderMinHeap g_heap;
-static PantnagarGraph g_graph;
-static string g_retBuffer;
-static int g_orderSeq = 1040;
-
-EXPORT int cpp_login(const char* email, const char* pass) {
-    return g_users.verify(email, pass) ? 1 : 0;
 }
 
-EXPORT void cpp_trie_index(int dishId, const char* words) {
-    g_trie.insertWord(words, dishId);
-}
+// ==========================================
+// MAIN LOGIN CONTROLLER
+// ==========================================
 
-EXPORT const char* cpp_trie_search(const char* prefix) {
-    string p(prefix);
-    if (!p.empty()) g_stack.push(p);
-    vector<int> ids = g_trie.searchPrefix(p);
-    g_retBuffer.clear();
-    for (size_t i = 0; i < ids.size(); ++i)
-        g_retBuffer += to_string(ids[i]) + (i + 1 < ids.size() ? "," : "");
-    return g_retBuffer.c_str();
-}
+int main() {
+    // Load saved catalog or seed default catalog on first run
+    loadCatalogFromFile();
 
-EXPORT const char* cpp_stack_get() {
-    g_retBuffer = g_stack.serialize();
-    return g_retBuffer.c_str();
-}
+    int portalChoice;
+    char username[30], password[30];
 
-EXPORT const char* cpp_cart_update(int id, const char* name, int price, int delta) {
-    g_cart.addOrUpdate(id, name, price, delta);
-    g_retBuffer = g_cart.serialize();
-    return g_retBuffer.c_str();
-}
+    while (1) {
+        printf("\n============================================\n");
+        printf("          E-COMMERCE LOGIN PORTAL\n");
+        printf("============================================\n");
+        printf("1. Admin Login\n");
+        printf("2. User Portal\n");
+        printf("0. Exit Application\n");
+        printf("Select Option: ");
 
-EXPORT const char* cpp_checkout(int sourceNode, int discount) {
-    int sub = g_cart.subtotal();
-    int total = max(0, sub - discount + 20);
-    string oid = "ZWG-" + to_string(++g_orderSeq);
-    g_queue.enqueue(oid, total);
-    g_cart.clear();
+        if (scanf("%d", &portalChoice) != 1) {
+            clearInputBuffer();
+            printf("Invalid input. Please enter a number.\n");
+            continue;
+        }
 
-    Rider r = g_heap.extractNearest();
-    string route = g_graph.shortestPath(sourceNode, 5);
+        if (portalChoice == 0) {
+            saveCatalogToFile();
+            freeAllMemory();
+            printf("Exiting application...\n");
+            break;
+        } else if (portalChoice == 1) {
+            clearInputBuffer();
+            printf("Enter Admin Username: ");
+            readLine(username, sizeof(username));
 
-    g_retBuffer = oid + "|" + to_string(total) + "|" + to_string(g_queue.size()) + "|" +
-                  r.name + " (" + r.vehicle + ", " + r.plate + ")|" + route;
-    return g_retBuffer.c_str();
+            printf("Enter Admin Password: ");
+            readLine(password, sizeof(password));
+
+            if (strcmp(username, "admin") == 0 && strcmp(password, "admin123") == 0) {
+                printf("\n[Access Granted] Welcome, Admin!\n");
+                showLowStockWarning(0);   // automatic alert on login
+                adminPortal();
+            } else {
+                printf("\n[Access Denied] Invalid Admin username or password!\n");
+            }
+        } else if (portalChoice == 2) {
+            userPortal();
+        } else {
+            printf("Invalid choice. Try again.\n");
+        }
+    }
+
+    return 0;
 }
